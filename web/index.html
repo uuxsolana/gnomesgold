@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gnome's Gold — treasure-dig hunts on Gno.land</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background: #171208; color: #f3e9d2;
+         max-width: 760px; margin: 0 auto; padding: 20px 16px 60px; line-height: 1.5; }
+  h1 { font-size: 1.9rem; margin-bottom: 4px; }
+  h2 { margin-top: 36px; border-bottom: 1px solid #4a3a1a; padding-bottom: 6px; }
+  a { color: #ffcf6e; }
+  .card { background: #221a0d; border: 1px solid #4a3a1a; border-radius: 12px; padding: 16px; margin: 14px 0; }
+  label { display: block; margin: 10px 0 4px; font-size: .9rem; color: #d8c49a; }
+  input, textarea { width: 100%; box-sizing: border-box; background: #120d05; color: #f3e9d2;
+    border: 1px solid #4a3a1a; border-radius: 8px; padding: 9px; font: inherit; }
+  pre { background: #0d0a04; border: 1px solid #4a3a1a; border-radius: 8px; padding: 12px;
+        overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: .82rem; }
+  button { background: #b8860b; color: #171208; border: 0; border-radius: 8px;
+           padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; margin-top: 10px; }
+  button.secondary { background: #3a2c12; color: #ffcf6e; }
+  .grid { display: grid; grid-template-columns: repeat(5, 52px); gap: 6px; margin: 12px 0; }
+  .cell { height: 52px; display: flex; align-items: center; justify-content: center;
+          background: #2b2010; border: 1px solid #57451f; border-radius: 8px; cursor: pointer;
+          font-weight: 600; user-select: none; }
+  .cell.picked { background: #b8860b; color: #171208; }
+  .warn { color: #ffb35c; font-size: .9rem; }
+  .small { font-size: .88rem; color: #c9b489; }
+  code { background: #0d0a04; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>⛏️ Gnome's Gold</h1>
+<p><strong>Treasure-dig hunts under the Gnome Tavern.</strong> A host buries gold in one cell of a
+5×5 grid, publishes only a hash of where it is, and locks the prize in escrow on
+<a href="https://onyx.testnets.gno.land/r/g1aexcsgxxs04fn7zgdve5p7xzz5kpmhlzczycjc/gnomesgold">Gno.land testnet (Onyx)</a>.
+Diggers pay to claim cells. Whoever dug the treasure cell takes the whole pot at reveal —
+and if the host never reveals, the diggers split it instead.</p>
+<p class="small">Realm: <code>gno.land/r/g1aexcsgxxs04fn7zgdve5p7xzz5kpmhlzczycjc/gnomesgold</code> ·
+<a href="https://onyx.testnets.gno.land/r/g1aexcsgxxs04fn7zgdve5p7xzz5kpmhlzczycjc/gnomesgold:rules">rules</a> ·
+<a href="https://onyx.testnets.gno.land/r/g1aexcsgxxs04fn7zgdve5p7xzz5kpmhlzczycjc/gnomesgold:leaderboard">leaderboard</a> ·
+test GNOT: <a href="https://faucet.gno.land/">faucet.gno.land</a> (pick Onyx)</p>
+<p class="small">This page runs entirely in your browser. Your cell and salt never leave this tab —
+the commitment is computed locally with WebCrypto SHA-256. Commands below are for
+<code>gnokey</code>; you can also call the same functions from the realm's Actions tab with a wallet.</p>
+
+<h2>1 · Bury gold (host)</h2>
+<div class="card">
+  <label>Pick the treasure cell</label>
+  <div class="grid" id="grid"></div>
+  <label>Salt (secret — keep it until reveal; anyone who learns it can find your cell)</label>
+  <input id="salt" autocomplete="off">
+  <button class="secondary" id="genSalt">Generate strong salt</button>
+  <label>Title</label>
+  <input id="title" value="Under the old oak" maxlength="80">
+  <label>Clue (optional, public)</label>
+  <input id="clue" value="third row, they say" maxlength="500">
+  <label>Prize seed (GNOT, min 1)</label>
+  <input id="seed" type="number" value="10" min="1" step="0.1">
+  <label>Dig fee (GNOT, min 0.01, at most the seed)</label>
+  <input id="fee" type="number" value="1" min="0.01" step="0.01">
+  <label>Digging window (hours, 1–720)</label>
+  <input id="hours" type="number" value="24" min="1" max="720">
+  <label>Your gnokey key name</label>
+  <input id="key" value="mykey">
+  <button id="makeCreate">Build CreateHunt command</button>
+  <pre id="createOut">Pick a cell and build the command. Save your cell + salt somewhere safe first!</pre>
+  <p class="warn">⚠️ If you lose the salt you can never reveal, and after the reveal window the
+  diggers split your pot. Write it down before sending.</p>
+</div>
+
+<h2>2 · Dig (anyone except the host)</h2>
+<div class="card">
+  <label>Hunt id</label>
+  <input id="digId" type="number" value="1" min="1">
+  <label>Cell (0–24)</label>
+  <input id="digCell" type="number" value="12" min="0" max="24">
+  <label>Dig fee (GNOT — must match the hunt exactly)</label>
+  <input id="digFee" type="number" value="1" min="0.01" step="0.01">
+  <button id="makeDig">Build Dig command</button>
+  <pre id="digOut"></pre>
+</div>
+
+<h2>3 · Close &amp; reveal (host) · settle ghost (anyone)</h2>
+<div class="card">
+  <label>Hunt id</label>
+  <input id="revId" type="number" value="1" min="1">
+  <button id="makeClose">Build CloseHunt command</button>
+  <button id="makeReveal">Build Reveal command (uses cell + salt above)</button>
+  <button id="makeGhost">Build SettleGhost command</button>
+  <pre id="revOut"></pre>
+</div>
+
+<p class="small">No admin, no rake, no randomness. The host cannot move the gold (hash commitment),
+cannot farm fees by closing early (fees refund), and cannot keep the pot by staying silent
+(diggers split it). Testnet only — dig for glory, not rent.</p>
+
+<script>
+const PKG = "gno.land/r/g1aexcsgxxs04fn7zgdve5p7xzz5kpmhlzczycjc/gnomesgold";
+const REMOTE = "https://rpc.onyx.testnets.gno.land:443";
+let picked = 12;
+
+const grid = document.getElementById("grid");
+for (let i = 0; i < 25; i++) {
+  const d = document.createElement("div");
+  d.className = "cell" + (i === picked ? " picked" : "");
+  d.textContent = i;
+  d.onclick = () => {
+    picked = i;
+    [...grid.children].forEach((c, j) => c.classList.toggle("picked", j === i));
+  };
+  grid.appendChild(d);
+}
+
+function genSalt() {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  document.getElementById("salt").value =
+    [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+document.getElementById("genSalt").onclick = genSalt;
+genSalt();
+
+async function commitment(cell, salt) {
+  const msg = new TextEncoder().encode(`gnomesgold:v1:${cell}:${salt}`);
+  const hash = await crypto.subtle.digest("SHA-256", msg);
+  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+const ugnot = gnot => Math.round(parseFloat(gnot) * 1e6);
+const q = s => JSON.stringify(String(s));
+function cmd(func, sendUgnot, args) {
+  const key = document.getElementById("key").value || "mykey";
+  let c = `gnokey maketx call -pkgpath ${PKG} -func ${func}`;
+  if (sendUgnot) c += ` -send ${sendUgnot}ugnot`;
+  for (const a of args) c += ` -args ${a}`;
+  c += ` -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid onyx-1 -remote ${REMOTE} ${key}`;
+  return c;
+}
+
+document.getElementById("makeCreate").onclick = async () => {
+  const salt = document.getElementById("salt").value.trim();
+  if (salt.length < 8) { alert("Salt must be at least 8 characters."); return; }
+  const commit = await commitment(picked, salt);
+  document.getElementById("createOut").textContent =
+    `# treasure cell ${picked}, salt saved? commitment ${commit}\n` +
+    cmd("CreateHunt", ugnot(document.getElementById("seed").value), [
+      q(document.getElementById("title").value),
+      q(document.getElementById("clue").value),
+      q(commit),
+      ugnot(document.getElementById("fee").value),
+      parseInt(document.getElementById("hours").value, 10),
+    ]);
+};
+
+document.getElementById("makeDig").onclick = () => {
+  document.getElementById("digOut").textContent = cmd("Dig",
+    ugnot(document.getElementById("digFee").value),
+    [parseInt(document.getElementById("digId").value, 10),
+     parseInt(document.getElementById("digCell").value, 10)]);
+};
+
+document.getElementById("makeClose").onclick = () => {
+  document.getElementById("revOut").textContent =
+    cmd("CloseHunt", 0, [parseInt(document.getElementById("revId").value, 10)]);
+};
+document.getElementById("makeReveal").onclick = () => {
+  document.getElementById("revOut").textContent = cmd("Reveal", 0, [
+    parseInt(document.getElementById("revId").value, 10),
+    picked,
+    q(document.getElementById("salt").value.trim()),
+  ]);
+};
+document.getElementById("makeGhost").onclick = () => {
+  document.getElementById("revOut").textContent =
+    cmd("SettleGhost", 0, [parseInt(document.getElementById("revId").value, 10)]);
+};
+</script>
+</body>
+</html>
